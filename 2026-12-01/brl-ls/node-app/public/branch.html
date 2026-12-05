@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#c8102e"><title>BRL LS App – Branch Head Desk</title><link rel="stylesheet" href="/app.css">
+<style>
+.ln{border-bottom:1px solid #eee;padding:10px 0;font-size:13px}.ln .amt{float:right;font-weight:900;font-size:16px}
+.fl{display:inline-block;font-size:10.5px;line-height:15px;padding:1px 6px;margin:3px 4px 0 0;border-radius:2px}.fl.red{background:#fdecea;color:#b71c1c}.fl.amber{background:#fff4e0;color:#8a5300}
+.thumb{height:78px;border-radius:2px;margin-top:6px;cursor:pointer;border:1px solid #ddd}.ok-t{color:#1b5e20;font-weight:bold}.rej-t{color:#b71c1c;font-weight:bold}
+.pick{display:block;width:100%;text-align:left;background:#fff;border:1px solid #e2e2e2;border-left:4px solid #c8102e;padding:10px;margin-bottom:8px;font-size:13px;cursor:pointer;font-family:Arial}
+.pick.done{border-left-color:#1b5e20}.pick.pay{border-left-color:#8a5300}.pick .a{float:right;font-weight:900;font-size:15px}
+.chk{display:flex;gap:6px;margin-top:6px}.chk .btn{margin-top:0}.st{font-size:10.5px;font-weight:bold;letter-spacing:.5px;padding:2px 6px;border-radius:2px;background:#eee}
+.st.SUBMITTED,.st.VERIFIED{background:#fdecea;color:#b71c1c}.st.APPROVED{background:#fff4e0;color:#8a5300}.st.PAID{background:#e8f5e9;color:#1b5e20}.st.RETURNED{background:#eee;color:#555}
+.big2{font-size:22px;font-weight:900}.pend{color:#b71c1c;font-weight:bold}.done{color:#1b5e20}
+</style></head>
+<body>
+<div class="top"><div><div class="k">Best Roadways · LS App · Branch Head</div><div id="who" class="muted"></div></div><div class="u" id="out"></div></div>
+<div class="wrap" id="app"></div>
+<div class="tabs hide" id="tabs"><button onclick="go('claims')" id="t-claims">Expenses</button><button onclick="go('lrs')" id="t-lrs">LRs not in ERP</button><button onclick="go('acct')" id="t-acct">My account</button></div>
+<script>
+const app = document.getElementById('app'), $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rs = n => 'Rs ' + (Math.round((+n || 0) * 100) / 100).toLocaleString('en-IN');
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dd = iso => { if (!iso) return ''; const [y, m, d] = String(iso).slice(0, 10).split('-'); return d + '-' + MON[+m - 1]; };
+const TL = { FOODING: 'Fooding', CONVEYANCE: 'Conveyance', OTHER: 'Other bill' };
+let ME = null, TAB = 'claims';
+async function api(p, body) { const r = await fetch('/api' + p, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({ error: 'Server error' })); if (r.status === 401 && p !== '/bd/login') { login(); throw new Error('signed out'); } if (!r.ok) throw new Error(j.error || r.status); return j; }
+const msg = (t, k) => '<div class="msg ' + (k || 'err') + '">' + t + '</div>';
+function login(m) { $('tabs').classList.add('hide'); $('who').textContent = ''; $('out').innerHTML = '';
+  app.innerHTML = '<div class="card"><div class="h">Branch Head<br><span class="r">Sign in</span></div>' + (m ? msg(esc(m)) : '') + '<label>Your mobile number</label><input id="mob" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile" style="font-size:20px;letter-spacing:2px"><label>Your branch PIN (6 digits)</label><input id="pin" type="password" inputmode="numeric" maxlength="6" onkeydown="if(event.key===\'Enter\')doLogin()"><button class="btn" onclick="doLogin()">Sign in</button><p class="muted">Approve your loading supervisors\' expenses and make the voucher. The PIN is given once by HR — change it in My account. / सुपरवाइज़र के खर्चे यहीं मंज़ूर करें और वाउचर बनाएँ।</p></div>'; }
+async function doLogin() { try { await api('/bd/login', { mobile: $('mob').value, pin: $('pin').value }); start(); } catch (e) { if (e.message !== 'signed out') login(e.message); } }
+async function logout() { await fetch('/api/bd/logout', { method: 'POST' }); login(); }
+async function start() { try { ME = await api('/bd/me'); } catch (e) { return; }
+  $('tabs').classList.remove('hide'); $('who').textContent = ME.name + ' · ' + ME.branches.join(', '); $('out').innerHTML = '<a href="#" onclick="logout();return false" style="color:#c8102e">Sign out</a>';
+  const m = location.hash.match(/^#claim-(\d+)/); if (m) { go('claims', true); openClaim(+m[1]); } else go(TAB); }
+function go(t, quiet) { TAB = t; ['claims', 'lrs', 'acct'].forEach(x => $('t-' + x).classList.toggle('on', x === t)); if (quiet) return; ({ claims: showClaims, lrs: showLrs, acct: showAcct })[t](); window.scrollTo(0, 0); }
+async function showClaims(top) {
+  const d = await api('/bd/claims'); ME = await api('/bd/me');
+  const wait = d.claims.filter(c => ['SUBMITTED', 'VERIFIED'].includes(c.status)), pay = d.claims.filter(c => c.status === 'APPROVED'), rest = d.claims.filter(c => !['SUBMITTED', 'VERIFIED', 'APPROVED'].includes(c.status));
+  const card = c => '<button class="pick ' + (c.status === 'APPROVED' ? 'pay' : c.status === 'PAID' ? 'done' : '') + '" onclick="openClaim(' + c.id + ')"><span class="a">' + rs(c.approved_amount) + '</span><b>' + esc(c.name) + '</b> · ' + esc(c.branch) + '<br><span class="muted">' + esc(c.claim_no) + (c.voucher_no ? ' · ' + esc(c.voucher_no) : '') + ' · ' + dd(c.from_date) + ' to ' + dd(c.to_date) + ' · ' + c.line_count + ' lines' + (c.red_flags ? ' · <span class="rej-t">' + c.red_flags + ' red flags</span>' : '') + '</span><br><span class="st ' + c.status + '">' + (c.status === 'APPROVED' ? 'APPROVED · PAY ON ' + dd(c.pay_plan) : c.status === 'VERIFIED' || c.status === 'SUBMITTED' ? 'WAITING FOR YOU' + (c.waiting_days ? ' · ' + c.waiting_days + ' day(s)' : '') : c.status) + '</span></button>';
+  app.innerHTML = (top || '') + '<div class="card"><div class="h">Expenses<br><span class="r">' + wait.length + ' to approve · ' + pay.length + ' to pay</span></div>' +
+    '<h3>Waiting for your approval</h3>' + (wait.map(card).join('') || '<p class="muted">Nothing waiting. ✓</p>') +
+    '<h3>Approved — pay and mark paid</h3>' + (pay.map(card).join('') || '<p class="muted">Nothing to pay.</p>') +
+    '<h3>Done (latest)</h3>' + (rest.slice(0, 20).map(card).join('') || '<p class="muted">None yet.</p>') + '</div>';
+}
+async function openClaim(id) {
+  let d; try { d = await api('/bd/claim/' + id); } catch (e) { if (e.message !== 'signed out') app.innerHTML = msg(esc(e.message)); return; }
+  const c = d.claim, open = ['SUBMITTED', 'VERIFIED'].includes(c.status);
+  const line = l => '<div class="ln"><span class="amt">' + rs(l.amount) + '</span><b>' + dd(l.exp_date) + ' · ' + TL[l.type] + '</b><br>' +
+    esc(l.type === 'FOODING' ? [l.vehicle_no, 'LR ' + (l.lr_cn || ''), l.party, (l.to_place || ''), l.slip_no ? 'slip ' + l.slip_no : ''].filter(Boolean).join(' · ') : l.type === 'CONVEYANCE' ? [(l.from_place || '') + ' → ' + (l.to_place || ''), l.mode, l.km ? '~' + l.km + ' km, fair ' + rs(l.fair) : '', l.live ? 'GPS tracked' : 'typed'].filter(Boolean).join(' · ') : [l.category, l.party, l.note].filter(Boolean).join(' · ')) +
+    '<br>' + (l.flags || []).map(f => '<span class="fl ' + f.lvl + '">' + esc(f.t) + '</span>').join('') +
+    (l.photo ? '<br><img class="thumb" src="' + l.photo + '" onclick="window.open(this.src)">' : '') +
+    '<div>' + (l.check_status === 'OK' ? '<span class="ok-t">✓ OK</span>' : l.check_status === 'REJECTED' ? '<span class="rej-t">✗ Rejected: ' + esc(l.check_reason) + '</span>' : '<span class="muted">' + ((l.flags || []).some(f => f.lvl === 'red') ? '<b class="rej-t">Red flag — decide</b>' : 'Not checked') + '</span>') + '</div>' +
+    (open ? '<div class="chk"><button class="btn sm" onclick="chk(' + l.id + ',1,' + c.id + ')">OK</button><button class="btn ghost sm" onclick="chk(' + l.id + ',0,' + c.id + ')">Reject</button></div>' : '') + '</div>';
+  app.innerHTML = '<div class="card"><button class="btn ghost sm" onclick="history.replaceState(null,\'\',location.pathname);showClaims()">← All claims</button>' +
+    '<div class="h" style="margin-top:10px">' + esc(c.name) + '<br><span class="r">' + esc(c.claim_no) + (c.voucher_no ? ' · ' + esc(c.voucher_no) : '') + '</span></div>' +
+    '<p class="muted">' + esc(c.code) + ' · ' + esc(c.branch) + ' · ' + dd(c.from_date) + ' to ' + dd(c.to_date) + ' · submitted ' + esc(c.submitted_ts) + ' · this month so far ' + rs(d.personMonth) + '</p>' +
+    '<div class="row"><div><div class="muted">Claimed</div><div class="big2">' + rs(c.amount) + '</div></div><div><div class="muted">Payable</div><div class="big2" id="appr">' + rs(c.approved_amount) + '</div></div><div><div class="muted">Status</div><div><span class="st ' + c.status + '">' + c.status + '</span></div></div></div>' +
+    (c.pdf ? '<a class="btn ghost sm" href="' + c.pdf + '" target="_blank">' + (c.voucher_no ? 'Voucher PDF' : 'Claim PDF') + ' (all proofs)</a>' : '') + '<div id="m"></div>' +
+    (open ? msg('Check each line and its photo. Red-flag lines need OK or Reject. Then approve — the system makes the debit voucher. / हर लाइन जाँचें, फिर मंज़ूर करें — वाउचर अपने-आप बनेगा।', 'info') : '') +
+    d.lines.map(line).join('') +
+    (open ? '<button class="btn" onclick="act(' + c.id + ',\'APPROVE\')">Approve &amp; make voucher</button><button class="btn ghost" onclick="ret(' + c.id + ')">Return to supervisor</button>' : '') +
+    (c.status === 'APPROVED' ? '<h3>Mark paid</h3><div class="row"><div><label>Paid by</label><select id="pm"><option>Cash</option><option>UPI</option><option>NEFT / IMPS</option></select></div><div><label>Cash receipt no. / UTR</label><input id="pr"></div></div><button class="btn" onclick="pay(' + c.id + ')">Mark paid</button>' : '') +
+    (c.status === 'PAID' ? msg('Paid ' + esc(c.paid_ts) + ' · ' + esc(c.pay_mode) + ' ' + esc(c.pay_ref), 'ok') : '') +
+    (c.status === 'RETURNED' ? msg('Returned ' + esc(c.returned_ts) + ': ' + esc(c.return_reason), 'info') : '') +
+    '<h3>History</h3>' + d.log.map(g => '<div class="muted" style="font-size:12px">' + esc(g.ts) + ' · ' + esc(g.by_name) + ' · ' + esc(g.action) + (g.note ? ' · ' + esc(g.note) : '') + '</div>').join('') + '</div>';
+  window.scrollTo(0, 0);
+}
+async function chk(id, ok, cid) { let reason = ''; if (!ok) { reason = prompt('Why is this line rejected? (the supervisor sees this)'); if (!reason) return; }
+  try { await api('/bd/line', { id, ok: !!ok, reason }); openClaim(cid); } catch (e) { $('m').innerHTML = msg(esc(e.message)); } }
+async function act(id, action) { if (!confirm('Approve this claim and make the debit voucher?')) return;
+  try { const r = await api('/bd/act', { id, action }); await openClaim(id); $('m').innerHTML = msg('Approved. Voucher <b>' + esc(r.claim.voucher_no) + '</b> made for ' + rs(r.claim.approved_amount) + ' — pay on ' + dd(r.claim.pay_plan) + ', then Mark paid.', 'ok'); } catch (e) { $('m').innerHTML = msg(esc(e.message)); $('m').scrollIntoView(); } }
+async function ret(id) { const reason = prompt('Why are you returning this claim? (the supervisor sees this)'); if (!reason) return;
+  try { await api('/bd/act', { id, action: 'RETURN', reason }); showClaims(msg('Claim returned to the supervisor.', 'ok')); } catch (e) { $('m').innerHTML = msg(esc(e.message)); } }
+async function pay(id) { try { await api('/bd/act', { id, action: 'PAY', pay_mode: $('pm').value, pay_ref: $('pr').value }); await openClaim(id); } catch (e) { $('m').innerHTML = msg(esc(e.message)); $('m').scrollIntoView(); } }
+let LS = 'pending';
+async function blockTable(url, elId) { const el = document.getElementById(elId); if (!el) return; let d; try { d = await api(url + '?status=all'); } catch (e) { return; }
+  const open = d.rows.filter(b => b.status === 'BLOCKED' || b.status === 'USING'), over = open.filter(b => b.overdue);
+  el.innerHTML = '<div class="h">Blocked LR nos. <span class="r">' + open.length + ' open' + (over.length ? ' · ' + over.length + ' over ' + d.days + ' days' : '') + '</span></div>' +
+    '<p class="muted">Numbers blocked for customers before loading. Each is used once; an unused one must be cancelled with a reason — it is never re-issued.</p>' +
+    '<div style="overflow:auto"><table><tr><th>LR no.</th><th>Customer</th><th>Blocked</th><th>By</th><th>Branch</th><th>Status</th></tr>' +
+    d.rows.slice(0, 200).map(b => '<tr><td><b>' + esc(b.cn_no) + '</b></td><td>' + esc(b.customer) + (b.vehicle ? '<br><span class="muted">' + esc(b.vehicle) + '</span>' : '') + '</td><td>' + esc(b.blocked_ts) + '</td><td>' + esc(b.name) + '</td><td>' + esc(b.branch) + '</td><td>' +
+      (b.status === 'USED' ? '<span class="done">Used · LR made ' + esc(b.used_ts || '') + '</span>' : b.status === 'CANCELLED' ? '<span class="muted">Cancelled: ' + esc(b.cancel_reason || '') + '</span>' : '<span class="pend">Open · ' + b.age_days + ' day(s)' + (b.overdue ? ' — use or cancel' : '') + '</span>') + '</td></tr>').join('') + '</table></div>'; }
+async function showLrs() {
+  const d = await api('/bd/lrs?status=' + LS);
+  app.innerHTML = '<div class="card"><div class="h">LRs made in the app<br><span class="r">' + (LS === 'pending' ? d.rows.length + ' not entered in ERP' : d.rows.length + ' shown') + '</span></div>' +
+    '<label>Show</label><select onchange="LS=this.value;showLrs()"><option value="pending"' + (LS === 'pending' ? ' selected' : '') + '>Not entered in ERP</option><option value="done"' + (LS === 'done' ? ' selected' : '') + '>Entered in ERP</option><option value="all"' + (LS === 'all' ? ' selected' : '') + '>All</option></select>' +
+    '<p class="muted">Each LR made by a supervisor is mailed to the branch mailbox with all copies. Enter it in the ERP under the same LR no., then tap Entered. / हर LR को इसी नंबर से ERP में डालें।</p>' +
+    d.rows.map(r => '<div class="ln"><b>' + esc(r.cn_no) + '</b> · ' + esc(r.vehicle_no) + '<br><span class="muted">' + esc(r.ts) + ' · ' + esc(r.supervisor) + '<br>' + esc(r.consignor) + ' → ' + esc(r.consignee) + ' · ' + esc(r.loading_station) + ' → ' + esc(r.delivery_station) + '</span><br>' +
+      (r.consignee_pdf ? '<a href="' + r.consignee_pdf + '" target="_blank">Consignee</a> · ' : '') + (r.driver_pdf ? '<a href="' + r.driver_pdf + '" target="_blank">Driver</a>' : '') +
+      '<div>' + (r.erp_done_ts ? '<span class="done">✓ Entered ' + esc(r.erp_done_ts) + ' · ' + esc(r.erp_by) + '</span>' : '<span class="pend">ERP entry pending</span>' + (r.reminded_ts ? ' · <span class="pend">reminder sent</span>' : '') + ' <button class="btn sm" style="width:auto;display:inline-block;margin:6px 0 0 6px" onclick="erp(' + r.id + ')">Entered in ERP</button>') + '</div></div>').join('') + '</div>';
+  app.insertAdjacentHTML('beforeend', '<div class="card" id="blkt"></div>'); blockTable('/bd/lr-blocks', 'blkt');
+}
+async function erp(id) { if (!confirm('This LR is entered in the ERP under the same LR no.?')) return; try { await api('/bd/erp-done', { id }); showLrs(); } catch (e) { alert(e.message); } }
+function showAcct() {
+  app.innerHTML = '<div class="card"><div class="h">' + esc(ME.name) + '<br><span class="r">' + esc(ME.branches.join(', ')) + '</span></div><p class="muted">' + esc(ME.mobile) + '</p>' +
+    '<h3>Change my PIN</h3><label>Current PIN</label><input id="a_old" type="password" inputmode="numeric" maxlength="6"><label>New PIN (6 digits)</label><input id="a_new" type="password" inputmode="numeric" maxlength="6"><button class="btn" onclick="myPin()">Change PIN</button><div id="am"></div>' +
+    '<button class="btn ghost" onclick="logout()">Sign out</button></div>';
+}
+async function myPin() { try { await api('/bd/my-pin', { old: $('a_old').value, pin: $('a_new').value }); $('am').innerHTML = msg('PIN changed.', 'ok'); } catch (e) { $('am').innerHTML = msg(esc(e.message)); } }
+window.addEventListener('hashchange', () => { const m = location.hash.match(/^#claim-(\d+)/); if (m && ME) openClaim(+m[1]); });
+start();
+</script></body></html>

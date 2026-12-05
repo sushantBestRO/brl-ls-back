@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LS App · Attendance corrections</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+.wrap{max-width:1150px}table{border-collapse:collapse;width:100%;font-size:13px;background:#fff}th,td{border:1px solid #ddd;padding:6px 8px;vertical-align:top;text-align:left}th{background:#f3f3f3}
+.r{color:#c8102e;font-weight:bold}.g{color:#1b5e20;font-weight:bold}textarea{width:100%;box-sizing:border-box;font-size:13px}.f button{margin:2px 4px 2px 0;padding:6px 10px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="top"><div><div class="k">Best Roadways · LS App</div><div class="muted">Attendance corrections asked by loading supervisors</div></div><div class="u" id="who"></div></div>
+<div class="wrap" id="app"><div class="center"><div class="spin"></div>Loading…</div></div>
+<script>
+const app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let FILTER = 'open', BASE = '';
+async function get(u) { const r = await fetch(u); const j = await r.json().catch(() => ({})); return r.ok ? j : null; }
+async function load() {
+  let j = await get('/api/hr/reg'); BASE = '/api/hr/reg';
+  if (!j) { j = await get('/api/bd/reg'); BASE = '/api/bd/reg'; }
+  if (!j) { app.innerHTML = '<div class="card"><p>Please sign in first, then come back to this page.</p><a class="btn" href="/branch">Branch head sign-in</a><a class="btn ghost" href="/hr">HR Desk sign-in</a></div>'; return; }
+  document.getElementById('who').textContent = j.me + ' · ' + j.role;
+  const open = j.rows.filter(t => t.status === 'Pending'); const rows = FILTER === 'all' ? j.rows : open;
+  const what = t => t.kind === 'FULL' ? 'Absent in the app.<br>Says on duty <b>' + esc(t.in_time) + ' – ' + esc(t.out_time) + '</b>' : 'Checked in ' + esc(t.in_time) + ', no check-out.<br>Says he left at <b>' + esc(t.out_time) + '</b>';
+  app.innerHTML = '<div class="card"><div class="h">Attendance corrections<br><span class="r">' + open.length + ' waiting for a decision</span></div>' +
+    '<p class="muted">Signed in as ' + esc(j.me) + ' (' + esc(j.role) + '). Check with the branch that the supervisor was really on duty, then approve or reject. On approval the register shows the day as Present and the punch is marked "Regularised" with your name. ' +
+    'A supervisor can ask within ' + j.rules.days + ' days; after ' + j.rules.max + ' requests in a month only HR can decide.</p>' +
+    (j.daily ? '<p class="muted">Daily attendance WhatsApp to every supervisor: ' + (j.daily.template ? 'ON (' + esc(j.daily.template) + ', ' + esc(j.daily.time) + ') · last run ' + esc(j.daily.lastResult || '—') : '<b class="r">OFF — waiting for the DoubleTick template</b>') + '</p>' : '') +
+    '<p><label><input type="radio" name="f" ' + (FILTER === 'open' ? 'checked' : '') + ' onclick="FILTER=\'open\';load()"> Waiting only</label> &nbsp; <label><input type="radio" name="f" ' + (FILTER === 'all' ? 'checked' : '') + ' onclick="FILTER=\'all\';load()"> All</label></p>' +
+    (rows.length ? '<div style="overflow:auto"><table><tr><th>Request</th><th>Supervisor</th><th>Day</th><th>What he asks</th><th>Reason</th><th>This month</th><th>Status</th><th>Decision</th></tr>' + rows.map(t =>
+      '<tr><td><b>' + esc(t.no) + '</b><br><span class="muted">' + esc(t.ts) + '</span></td>' +
+      '<td>' + esc(t.name) + ' (' + esc(t.code) + ')<br>' + esc(t.branch) + '<br>📞 <a href="tel:' + esc(t.mobile) + '">' + esc(t.mobile) + '</a></td>' +
+      '<td><b>' + esc(t.dayLabel) + '</b></td><td>' + what(t) + '</td><td>' + esc(t.why) + '<br><span class="muted">' + esc(t.reason) + '</span></td>' +
+      '<td>' + t.month_n + (t.over_limit ? '<br><span class="r">over limit · HR only</span>' : '') + '</td>' +
+      '<td class="' + (t.status === 'Approved' ? 'g' : 'r') + '">' + esc(t.status) + (t.decided_by ? '<br><span class="muted">' + esc(t.decided_by) + ' (' + esc(t.decided_role) + ') · ' + esc(t.decided_ts) + (t.decide_note ? '<br>' + esc(t.decide_note) : '') + '</span>' : '') + '</td>' +
+      '<td class="f">' + (t.status === 'Pending' && j.canEdit && !(t.over_limit && j.role !== 'HR') ? '<textarea id="n' + t.id + '" rows="2" placeholder="Note (needed if you reject)"></textarea><button onclick="act(' + t.id + ',true)">Approve ✓</button><button onclick="act(' + t.id + ',false)">Reject ✗</button>' : (t.status === 'Pending' ? '<span class="muted">' + (t.over_limit ? 'HR decides' : 'view only') + '</span>' : '')) + '</td></tr>').join('') + '</table></div>'
+      : '<p class="g">Nothing waiting ✓</p>') + '</div>';
+}
+async function act(id, approve) {
+  const note = (document.getElementById('n' + id) || {}).value || '';
+  if (!confirm(approve ? 'Approve? The day becomes Present in the register.' : 'Reject this request?')) return;
+  const r = await fetch(BASE + '/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, note }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) return alert(j.error || 'Error'); load();
+}
+load(); setInterval(() => { if (!document.querySelector('textarea:focus') && ![...document.querySelectorAll('textarea')].some(t => t.value)) load(); }, 120000);
+</script>
+</body>
+</html>
